@@ -7,7 +7,7 @@
 set -euo pipefail
 
 APP_DIR=/opt/amazon-listing-bot
-REPO_URL="${REPO_URL:-__REPO_URL__}"
+REPO_URL="${REPO_URL:-https://github.com/ahmedhussin1570-design/amazon-listing-bot.git}"
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || echo /tmp)"
 PORT=8080
 
