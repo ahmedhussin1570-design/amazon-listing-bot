@@ -1,0 +1,12 @@
+python-telegram-bot[job-queue]>=21
+anthropic>=2.20
+pillow>=11
+rembg[cpu]>=2.0.60
+arabic-reshaper
+python-bidi
+requests
+boto3
+pyyaml
+pydantic>=2
+python-dotenv
+google-genai>=1.0

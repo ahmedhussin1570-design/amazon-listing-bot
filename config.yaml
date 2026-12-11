@@ -1,0 +1,70 @@
+# ============================================================
+#  إعدادات البوت — عدّل الأرقام دي من غير ما تلمس الكود
+# ============================================================
+
+pricing:
+  currency: EGP
+  # نسبة الربح على الكوست (0.40 = 40%)
+  profit_pct: 0.40
+  # أقل ربح مقبول بالجنيه — لو الربح طلع أقل البوت يرفع السعر للحد ده
+  min_profit_egp: 50
+
+  # عمولة أمازون (Referral fee) كنسبة من سعر البيع النهائي.
+  # ⚠️ راجع النسبة الحقيقية لكل قسم من Seller Central > Fee schedule
+  referral_pct_default: 0.10
+  referral_pct_by_category:
+    electronics: 0.08
+    home: 0.10
+    kitchen: 0.10
+    toys: 0.10
+    beauty: 0.10
+    fashion: 0.15
+  referral_min_egp: 0          # أقل عمولة للمنتج الواحد لو القسم ليه حد أدنى
+
+  # رسوم ثابتة لكل قطعة (Closing fee) — راجعها من Seller Central
+  closing_fee_egp: 0
+  # رسوم Easy Ship لكل شحنة — بتختلف حسب الوزن والحجم.
+  # ⚠️ حط الرقم اللي بيظهرلك في Seller Central لوزن منتجاتك
+  easy_ship_fee_egp: 45
+  # الضريبة على رسوم أمازون (14% في مصر)
+  vat_on_fees_pct: 0.14
+  # تكاليف تانية عليك لكل قطعة (تغليف، مواصلات للمورد...)
+  extra_cost_egp: 0
+
+  # التقريب: السعر النهائي يتقرّب لفوق وينتهي بالرقم ده (9 → 1,189 / 1,199)
+  round_to_ending: 9
+
+amazon:
+  region_endpoint: https://sellingpartnerapi-eu.amazon.com   # مصر تبع EU
+  marketplace_id: ARBP9OOSHTCHU                              # Amazon.eg
+  # لغة المحتوى — اتأكد منها من تعريف الـ product type في حسابك
+  language_tag_en: en_AE
+  language_tag_ar: ar_AE
+  brand: "Generic"            # اسم البراند اللي هتنزل بيه
+  manufacturer: "Generic"
+  country_of_origin: CN
+  condition: new_new
+  default_quantity: 10        # الكمية المتاحة اللي هتتنزل
+  handling_days: 2            # أيام تجهيز الطلب
+  sku_prefix: "ALB"
+  # لو عندك إعفاء باركود (GTIN exemption) للبراند خليها true
+  gtin_exempt: true
+
+ai:
+  # gemini = مجاني في البداية (باقة Google المجانية) | claude = أدق في الكتابة (بفلوس)
+  provider: gemini
+  gemini_model: gemini-2.5-flash
+  claude_model: claude-opus-5-5
+  effort: medium
+
+images:
+  size: 2000                  # أمازون: 1000px على الأقل، 2000 أحسن للزووم
+  min_images: 5
+  accent_color: "#C8781E"     # لون الكروت الإعلانية
+
+gemini:
+  # توليد الصور غالباً مش في الباقة المجانية — لو فعّلت الدفع في Google خليها true
+  enabled: false
+  # موديل توليد/تعديل الصور من Google — غيّره لو فيه موديل أحدث
+  model: gemini-2.5-flash-image
+  count: 3                    # عدد الصور الجديدة لكل منتج (أول 3 مشاهد: استوديو، صالون، مكتب)

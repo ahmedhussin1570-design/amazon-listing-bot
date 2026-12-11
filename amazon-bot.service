@@ -1,0 +1,13 @@
+[Unit]
+Description=Amazon listing Telegram bot
+After=network-online.target
+
+[Service]
+WorkingDirectory=/opt/amazon-listing-bot
+ExecStart=/opt/amazon-listing-bot/.venv/bin/python bot.py
+EnvironmentFile=/opt/amazon-listing-bot/.env
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
