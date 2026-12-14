@@ -6,9 +6,11 @@
 """
 from __future__ import annotations
 
+import json
 import os
 import time
 import uuid
+from collections import Counter
 from pathlib import Path
 
 import boto3
@@ -16,6 +18,8 @@ import requests
 
 LWA_URL = "https://api.amazon.com/auth/o2/token"
 PUBLIC_DIR = Path(__file__).parent / "data" / "public"
+SCHEMA_DIR = Path(__file__).parent / "data" / "schemas"
+SCHEMA_TTL_SEC = 3 * 24 * 3600
 
 
 class AmazonError(Exception):
@@ -81,27 +85,115 @@ class SPAPI:
         return urls
 
     # ---------- product types ----------
-    def resolve_product_type(self, guess: str, keywords: str) -> str:
+    def product_type_names(self, keywords: str) -> list[str]:
         try:
             j = self._req("GET", "/definitions/2020-09-01/productTypes",
                           params={"marketplaceIds": self.mp, "keywords": keywords[:100]})
-            names = [p["name"] for p in j.get("productTypes", [])]
+            return [p["name"] for p in j.get("productTypes", [])]
         except AmazonError:
-            names = []
-        if guess in names or not names:
-            return guess or "PRODUCT"
-        return names[0]
+            return []
+
+    def resolve_product_type(self, guess: str, keywords: str, catalog_types: list[str] | None = None) -> str:
+        """أحسن قسم للمنتج: تخمين الذكاء الاصطناعي لو أمازون بيقبله، وإلا الأكتر انتشاراً
+        بين المنتجات الشبيهة على أمازون، وإلا أول اقتراح من أمازون."""
+        names = self.product_type_names(keywords)
+        guess = (guess or "").strip().upper()
+        if guess and guess in names:
+            return guess
+        for t, _ in Counter(t for t in (catalog_types or []) if t).most_common():
+            if not names or t in names:
+                return t
+        if names:
+            return names[0]
+        return guess or "PRODUCT"
+
+    def get_definition(self, ptype: str, locale: str = "DEFAULT", requirements: str = "LISTING") -> dict:
+        return self._req("GET", f"/definitions/2020-09-01/productTypes/{ptype}", params={
+            "marketplaceIds": self.mp, "requirements": requirements, "locale": locale,
+            "requirementsEnforced": "ENFORCED"})
+
+    def get_schema(self, ptype: str, requirements: str = "LISTING") -> dict:
+        """شروط القسم (JSON Schema الرسمي) — بتتخزن على السيرفر 3 أيام."""
+        SCHEMA_DIR.mkdir(parents=True, exist_ok=True)
+        path = SCHEMA_DIR / f"{self.mp}-{ptype}-{requirements}.json"
+        if path.exists() and time.time() - path.stat().st_mtime < SCHEMA_TTL_SEC:
+            return json.loads(path.read_text(encoding="utf-8"))
+        d = self.get_definition(ptype, requirements=requirements)
+        url = d["schema"]["link"]["resource"]
+        r = requests.get(url, timeout=60)
+        r.raise_for_status()
+        schema = r.json()
+        path.write_text(json.dumps(schema), encoding="utf-8")
+        return schema
+
+    def language_tags(self, ptype: str, schema: dict | None) -> tuple[str, str | None]:
+        """لغة الإنجليزي اللي القسم بيقبلها، ولغة العربي لو أمازون بيدعمها للقسم ده."""
+        c = self.cfg
+        en = c.get("language_tag_en", "auto")
+        ar = c.get("language_tag_ar", "auto")
+        if en in (None, "", "auto"):
+            en = ((schema or {}).get("$defs", {}).get("language_tag", {}).get("default")) or "en_AE"
+        if ar in (None, "", "auto"):
+            ar = None
+            cache = SCHEMA_DIR / f"{self.mp}-ar-tag.txt"
+            if cache.exists():
+                ar = cache.read_text().strip() or None
+            else:
+                for loc in ("ar_EG", "ar_AE", "ar"):
+                    try:
+                        d = self.get_definition(ptype, locale=loc)
+                        tag = requests.get(d["schema"]["link"]["resource"], timeout=60).json() \
+                            .get("$defs", {}).get("language_tag", {}).get("default", "")
+                        if str(tag).startswith("ar"):
+                            ar = tag
+                            break
+                    except Exception:  # noqa: BLE001
+                        continue
+                SCHEMA_DIR.mkdir(parents=True, exist_ok=True)
+                cache.write_text(ar or "")
+        elif ar in ("none", "off", False):
+            ar = None
+        return en, ar
+
+    def similar_items(self, keywords: str, limit: int = 10) -> list[dict]:
+        """منتجات شبيهة من كتالوج أمازون مع قسمها وتصنيفها (browse node)."""
+        try:
+            j = self._req("GET", "/catalog/2022-04-01/items", params={
+                "marketplaceIds": self.mp, "keywords": keywords[:200],
+                "includedData": "productTypes,classifications", "pageSize": limit})
+        except AmazonError:
+            return []
+        out = []
+        for it in j.get("items", []):
+            ptype = next((x.get("productType") for x in it.get("productTypes", [])
+                          if x.get("marketplaceId") == self.mp), None)
+            nodes = []
+            for grp in it.get("classifications", []):
+                if grp.get("marketplaceId") == self.mp:
+                    nodes += [c.get("classificationId") for c in grp.get("classifications", []) if c.get("classificationId")]
+            out.append({"asin": it.get("asin"), "product_type": ptype, "nodes": nodes})
+        return out
+
+    @staticmethod
+    def pick_browse_node(similar: list[dict], ptype: str) -> str | None:
+        same = [s for s in similar if s.get("product_type") == ptype] or similar
+        c = Counter(n for s in same for n in s.get("nodes", [])[:1])
+        return c.most_common(1)[0][0] if c else None
 
     # ---------- listing ----------
-    def build_attributes(self, listing, price: float, image_urls: list[str]) -> dict:
+    def build_attributes(self, listing, price: float, image_urls: list[str],
+                         en: str | None = None, ar: str | None = "default") -> dict:
         c, mp = self.cfg, self.mp
-        en, ar = c["language_tag_en"], c["language_tag_ar"]
+        if en is None:
+            en = c.get("language_tag_en") if c.get("language_tag_en") not in (None, "", "auto") else "en_AE"
+        if ar == "default":
+            ar = c.get("language_tag_ar") if c.get("language_tag_ar") not in (None, "", "auto") else "ar_AE"
 
         def txt(v_en, v_ar):
             out = []
             if v_en:
                 out.append({"value": v_en, "language_tag": en, "marketplace_id": mp})
-            if v_ar:
+            if v_ar and ar:
                 out.append({"value": v_ar, "language_tag": ar, "marketplace_id": mp})
             return out
 
@@ -112,7 +204,7 @@ class SPAPI:
             "product_description": txt(listing.description_en, listing.description_ar),
             "bullet_point": (
                 [{"value": b, "language_tag": en, "marketplace_id": mp} for b in listing.bullets_en]
-                + [{"value": b, "language_tag": ar, "marketplace_id": mp} for b in listing.bullets_ar]
+                + ([{"value": b, "language_tag": ar, "marketplace_id": mp} for b in listing.bullets_ar] if ar else [])
             ),
             "generic_keyword": txt(listing.search_terms_en, listing.search_terms_ar),
             "condition_type": [{"value": c["condition"], "marketplace_id": mp}],
@@ -191,6 +283,21 @@ class SPAPI:
     def get_listing(self, sku: str) -> dict:
         return self._req("GET", f"/listings/2021-08-01/items/{self.seller_id}/{sku}",
                          params={"marketplaceIds": self.mp, "includedData": "summaries,issues"})
+
+
+def error_attributes(resp: dict) -> dict[str, str]:
+    """{اسم الخانة: رسالة أمازون} لكل خطأ مربوط بخانة."""
+    out = {}
+    for i in resp.get("issues", []):
+        if i.get("severity") == "ERROR":
+            for a in i.get("attributeNames", []) or []:
+                out.setdefault(a, i.get("message", ""))
+    return out
+
+
+def language_problem(resp: dict) -> bool:
+    return any(i.get("severity") == "ERROR" and "language" in (i.get("message", "") + " ".join(i.get("attributeNames") or [])).lower()
+               for i in resp.get("issues", []))
 
 
 def errors_of(resp: dict) -> list[str]:

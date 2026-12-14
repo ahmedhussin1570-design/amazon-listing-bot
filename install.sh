@@ -30,10 +30,15 @@ echo "==> 3/6 نسخ الملفات إلى $APP_DIR"
 mkdir -p "$APP_DIR"
 if [[ ! -f "$SRC_DIR/bot.py" ]]; then
   # التثبيت بأمر واحد (curl | bash): نسحب الكود من GitHub
-  if [[ -d "$APP_DIR/.git" ]]; then git -C "$APP_DIR" pull -q; else
+  if [[ -d "$APP_DIR/.git" ]]; then
+    # تحديث لآخر نسخة (المفاتيح في .env وقاعدة البيانات في data/ مش بيتلمسوا)
+    git -C "$APP_DIR" fetch -q origin main && git -C "$APP_DIR" reset -q --hard origin/main
+  else
     [[ -f "$APP_DIR/.env" ]] && cp "$APP_DIR/.env" /tmp/amazon-bot.env.bak
+    [[ -d "$APP_DIR/data" ]] && rm -rf /tmp/amazon-bot.data.bak && cp -r "$APP_DIR/data" /tmp/amazon-bot.data.bak
     rm -rf "$APP_DIR" && git clone -q "$REPO_URL" "$APP_DIR"
     [[ -f /tmp/amazon-bot.env.bak ]] && mv /tmp/amazon-bot.env.bak "$APP_DIR/.env"
+    [[ -d /tmp/amazon-bot.data.bak ]] && mv /tmp/amazon-bot.data.bak "$APP_DIR/data"
   fi
 elif [[ "$SRC_DIR" != "$APP_DIR" ]]; then
   cp -r "$SRC_DIR"/. "$APP_DIR"/

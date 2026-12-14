@@ -4,21 +4,16 @@
 
 pricing:
   currency: EGP
-  # نسبة الربح على الكوست (0.40 = 40%)
-  profit_pct: 0.40
+  # نسبة الربح على الكوست (0.30 = 30%)
+  profit_pct: 0.30
   # أقل ربح مقبول بالجنيه — لو الربح طلع أقل البوت يرفع السعر للحد ده
-  min_profit_egp: 50
+  min_profit_egp: 0
 
   # عمولة أمازون (Referral fee) كنسبة من سعر البيع النهائي.
   # ⚠️ راجع النسبة الحقيقية لكل قسم من Seller Central > Fee schedule
-  referral_pct_default: 0.10
-  referral_pct_by_category:
-    electronics: 0.08
-    home: 0.10
-    kitchen: 0.10
-    toys: 0.10
-    beauty: 0.10
-    fashion: 0.15
+  referral_pct_default: 0.15
+  # لو قسم معين عمولته مختلفة اكتبه هنا (مثال:  electronics: 0.08)
+  referral_pct_by_category: {}
   referral_min_egp: 0          # أقل عمولة للمنتج الواحد لو القسم ليه حد أدنى
 
   # رسوم ثابتة لكل قطعة (Closing fee) — راجعها من Seller Central
@@ -29,7 +24,7 @@ pricing:
   # الضريبة على رسوم أمازون (14% في مصر)
   vat_on_fees_pct: 0.14
   # تكاليف تانية عليك لكل قطعة (تغليف، مواصلات للمورد...)
-  extra_cost_egp: 0
+  extra_cost_egp: 30
 
   # التقريب: السعر النهائي يتقرّب لفوق وينتهي بالرقم ده (9 → 1,189 / 1,199)
   round_to_ending: 9
@@ -37,15 +32,18 @@ pricing:
 amazon:
   region_endpoint: https://sellingpartnerapi-eu.amazon.com   # مصر تبع EU
   marketplace_id: ARBP9OOSHTCHU                              # Amazon.eg
-  # لغة المحتوى — اتأكد منها من تعريف الـ product type في حسابك
-  language_tag_en: en_AE
-  language_tag_ar: ar_AE
+  # لغة المحتوى — auto = البوت بيعرفها من أمازون لوحده لكل قسم
+  language_tag_en: auto
+  language_tag_ar: auto
   brand: "Generic"            # اسم البراند اللي هتنزل بيه
   manufacturer: "Generic"
   country_of_origin: CN
   condition: new_new
   default_quantity: 10        # الكمية المتاحة اللي هتتنزل
-  handling_days: 2            # أيام تجهيز الطلب
+  handling_days: 3            # أيام تجهيز الطلب
+  # قالب الشحن من Seller Central > Settings > Shipping Settings
+  # legacy-template-id = القالب الافتراضي (Migrated Template)
+  shipping_template: legacy-template-id
   sku_prefix: "ALB"
   # لو عندك إعفاء باركود (GTIN exemption) للبراند خليها true
   gtin_exempt: true

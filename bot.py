@@ -370,43 +370,114 @@ async def publish(context, chat_id: int, job_id: str, mode: str = "new", asin: s
                                         filename=f"{sku}.json")
         return
 
-    from amazon_sp import SPAPI, AmazonError, errors_of, warnings_of
+    from amazon_sp import SPAPI, AmazonError, error_attributes, errors_of, language_problem, warnings_of
+    auto_note = ""
     try:
         api = SPAPI(cfg["amazon"])
         if mode == "offer":
             item = await asyncio.to_thread(api.get_catalog_item, asin)
             ptype = ptype or item.get("product_type") or "PRODUCT"
             attrs = api.build_offer_attributes(asin, bd.price)
+            await status.edit_text("🔍 فحص تجريبي مع أمازون...")
+            preview = await asyncio.to_thread(api.put_listing, sku, ptype, attrs, True, requirements)
         else:
             await status.edit_text("☁️ برفع الصور...")
             urls = await asyncio.to_thread(api.upload_images, sku, job["images"])
-            ptype = await asyncio.to_thread(api.resolve_product_type, L.amazon_product_type, L.title_en)
-            attrs = api.build_attributes(L, bd.price, urls)
+            await status.edit_text("🧭 بحدد القسم والتصنيف المناسب على أمازون...")
+            ptype, attrs, preview, auto_note = await asyncio.to_thread(
+                prepare_new_listing, api, cfg, job, L, bd, sku, urls)
 
-        await status.edit_text("🔍 فحص تجريبي مع أمازون...")
-        preview = await asyncio.to_thread(api.put_listing, sku, ptype, attrs, True, requirements)
         errs = errors_of(preview)
         if errs:
             db.save(job["fp"], sku, "validation_failed", bd.cost, bd.price, bd.net_profit, L, ptype, preview)
-            await status.edit_text("❌ أمازون رفض الفحص التجريبي — ماتنشرش حاجة. المشاكل:\n" + "\n".join(f"– {e}" for e in errs[:15]))
+            await status.edit_text(
+                f"❌ أمازون رفض الفحص التجريبي (القسم: {ptype}) — ماتنشرش حاجة. المشاكل:\n"
+                + "\n".join(f"– {e}" for e in errs[:15]) + (f"\n\n{auto_note}" if auto_note else ""))
             await context.bot.send_message(chat_id, "تقدر تعدّل وتجرّب تاني:", reply_markup=keyboard(job_id))
             return
 
         await status.edit_text("📤 بنشر...")
         resp = await asyncio.to_thread(api.put_listing, sku, ptype, attrs, False, requirements)
         db.save(job["fp"], sku, resp.get("status", "UNKNOWN"), bd.cost, bd.price, bd.net_profit, L, ptype, resp)
+        if errors_of(resp):
+            await status.edit_text("❌ أمازون رفض النشر:\n" + "\n".join(f"– {e}" for e in errors_of(resp)[:15]))
+            await context.bot.send_message(chat_id, "تقدر تعدّل وتجرّب تاني:", reply_markup=keyboard(job_id))
+            return
         warns = warnings_of(preview) + warnings_of(resp)
         msg = (f"✅ اتبعت لأمازون ({what})!\nSKU: {sku}\nالنوع: {ptype}\nالسعر: {bd.price:,.0f} ج — ربحك {bd.net_profit:,.0f} ج\n"
                f"الحالة: {resp.get('status')}\nهبلغك لما يبقى live (عادة 5–15 دقيقة).")
+        if auto_note:
+            msg += f"\n\n{auto_note}"
         if warns:
             msg += "\n\nتنبيهات:\n" + "\n".join(f"– {w}" for w in warns[:8])
-        await status.edit_text(msg)
+        await status.edit_text(msg[:4000])
         context.job_queue.run_once(check_status, 600, chat_id=chat_id, data={"sku": sku, "tries": 0})
         context.bot_data["jobs"].pop(job_id, None)
     except AmazonError as e:
         await status.edit_text(f"❌ خطأ من أمازون:\n{e}")
     except KeyError as e:
         await status.edit_text(f"❌ ناقص إعداد في ملف .env: {e}")
+    except Exception as e:  # noqa: BLE001
+        log.exception("publish failed")
+        await status.edit_text(f"❌ حصل خطأ وقت الرفع: {e}")
+
+
+def prepare_new_listing(api, cfg: dict, job: dict, L, bd, sku: str, urls: list[str]):
+    """ASIN جديد: يحدد القسم، يقرا شروطه، يكمّل كل الخانات الإجبارية، ويعمل فحص تجريبي
+    ويصلّح اللي أمازون يعترض عليه (لحد 3 محاولات). بيرجع (القسم، الخانات، نتيجة الفحص، ملاحظة)."""
+    from amazon_sp import error_attributes, errors_of, language_problem
+    from attr_fill import ai_fill, complete_attributes
+
+    similar = api.similar_items(L.title_en)
+    ptype = api.resolve_product_type(L.amazon_product_type, L.title_en, [s["product_type"] for s in similar])
+    try:
+        schema = api.get_schema(ptype)
+    except Exception as e:  # noqa: BLE001
+        log.warning("schema for %s failed: %s", ptype, e)
+        schema = None
+    en, ar = api.language_tags(ptype, schema)
+    attrs = api.build_attributes(L, bd.price, urls, en=en, ar=ar)
+    ctx = {"listing": L, "sku": sku, "price": bd.price, "mp": api.mp, "en": en, "ptype": ptype,
+           "brand": cfg["amazon"]["brand"], "manufacturer": cfg["amazon"]["manufacturer"],
+           "shipping_template": cfg["amazon"].get("shipping_template"),
+           "browse_node": api.pick_browse_node(similar, ptype), "post_text": job.get("text", "")}
+    report = {"filled": [], "estimated": [], "missing": []}
+    if schema:
+        report = complete_attributes(attrs, schema, ctx, cfg["ai"])
+    elif ctx["browse_node"]:
+        attrs["recommended_browse_nodes"] = [{"value": ctx["browse_node"], "marketplace_id": api.mp}]
+        attrs["supplier_declared_dg_hz_regulation"] = [{"value": "not_applicable", "marketplace_id": api.mp}]
+
+    preview = api.put_listing(sku, ptype, attrs, True, "LISTING")
+    for _ in range(3):
+        if not errors_of(preview):
+            break
+        if ar and language_problem(preview):
+            # أمازون مش قابل العربي في القسم ده — نرفع بالإنجليزي بس
+            log.info("dropping arabic content: %s", errors_of(preview))
+            for k, v in list(attrs.items()):
+                if isinstance(v, list):
+                    attrs[k] = [x for x in v if not (isinstance(x, dict) and x.get("language_tag") == ar)]
+            ar = None
+            preview = api.put_listing(sku, ptype, attrs, True, "LISTING")
+            continue
+        bad = error_attributes(preview)
+        if not bad or not schema:
+            break
+        got, est = ai_fill(schema, list(bad), ctx, cfg["ai"], hints=bad)
+        if not got:
+            break
+        attrs.update(got)
+        report["filled"] += [g for g in got if g not in report["filled"]]
+        report["estimated"] += [e for e in est if e not in report["estimated"]]
+        preview = api.put_listing(sku, ptype, attrs, True, "LISTING")
+
+    note = ""
+    if report["filled"]:
+        note = "🧩 كمّلت خانات أمازون الإجبارية لوحدي: " + "، ".join(report["filled"][:20])
+    if report["estimated"]:
+        note += "\n📏 قيم تقديرية راجعها في Seller Central: " + "، ".join(report["estimated"])
+    return ptype, attrs, preview, note
 
 
 async def check_status(context: ContextTypes.DEFAULT_TYPE):
